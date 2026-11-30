@@ -59,8 +59,10 @@ MESES = {
 }
 _MES = "|".join(sorted(MESES, key=len, reverse=True))
 _SEP = r"[\s_.\-]*"
-# mes y año (nov_2013) o año y mes (2013_nov); el mes no puede estar pegado a otras letras
-FECHA = re.compile(rf"(?<![a-z])(?:(?P<m1>{_MES}){_SEP}(?P<a1>(?:19|20)\d\d)|(?P<a2>(?:19|20)\d\d){_SEP}(?P<m2>{_MES}))(?![a-z\d])")
+# mes y año (nov_2013) o año y mes (2013_nov); el mes no puede estar pegado a otras letras.
+# Años de 1500 a 2099: hay libros históricos (gacetas de 1853, p. ej.)
+_AÑO = r"(?:1[5-9]|20)\d\d"
+FECHA = re.compile(rf"(?<![a-z])(?:(?P<m1>{_MES}){_SEP}(?P<a1>{_AÑO})|(?P<a2>{_AÑO}){_SEP}(?P<m2>{_MES}))(?![a-z\d])")
 
 
 MES_SUELTO = re.compile(rf"(?<![a-z])(?:{_MES})(?![a-z])")
