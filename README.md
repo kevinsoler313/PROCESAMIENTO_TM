@@ -37,16 +37,20 @@ K-1394/
 └── ps21_gacetadecund_bog_dic_2013 OK/   …-0000.tif … -0450.tif
 ```
 
-En PROCESAR se marca **Libros fragmentados en subcarpetas** y aparece la
-segunda opción:
+En PROCESAR se marca **Libros fragmentados en subcarpetas** y aparecen dos
+casillas (se pueden marcar las dos):
 
-- **Un solo PDF por libro:** todas las partes, en orden, en `K-1394.pdf`.
+- **PDF completo del libro:** todas las partes, en orden, en `K-1394.pdf`.
 - **Un PDF por cada fragmento:** un PDF por subcarpeta, con su nombre tal cual
   (sin « OK»): `ps21_gacetadecund_bog_nov_2013.pdf`. Cada uno cuenta como un
   libro: su fila en los registros, en el registro OCR-ICR y en GDOC.
+- **Las dos marcadas:** salen el PDF completo y además uno por fragmento. El
+  OCR de cada parte se hace una sola vez y sirve para los dos. Ojo: en los
+  registros las mismas imágenes quedan contadas dos veces (en la fila del libro
+  y en la de su fragmento). Al menos una de las dos queda siempre marcada.
 
 Sin la casilla, un libro con subcarpetas no se puede seleccionar en la
-interfaz (desde la terminal va a REVIEW). `--fragmentados unico|fragmentos` en
+interfaz (desde la terminal va a REVIEW). `--fragmentados unico|fragmentos|ambos` en
 `main.sh`.
 
 **Orden** (`libros.py`). Se decide una sola vez, antes del OCR, y la unión de
@@ -292,6 +296,10 @@ python3 registro_ocr_icr.py --pdf-dir /mnt/datos/OUTPUT --tiff-dir /datos/TIFF -
 Los tres son opcionales: sin logo (`--logo ""`), sin texto
 (`--texto-marca ""`) y sin diagonal (si no se da `--marca-diagonal`). Por
 defecto se estampan logo y texto, y la diagonal no.
+
+El texto al pie tiene además **Subir / bajar (mm)** en MARCAS DE AGUA: con las
+flechas se sube (▲) o se baja (▼) desde su posición; 0 = la de siempre, 10 mm =
+1 cm más arriba. Nunca se sale de la página. En el JSON es `"subir"`, en cm.
 
 El formato del JSON de `--marca-config` está en la cabecera de `marca_agua.py`.
 

@@ -63,6 +63,7 @@ REGISTRO_CSV="${REGISTRO_DIR}/registro_libros_procesados.csv"
 REGISTRO_OCR_ICR="${SCRIPT_DIR}/registro_ocr_icr.py"
 # Libros fragmentados en subcarpetas (--fragmentados): vacío = no se aceptan (van
 # a REVIEW) · unico = un PDF con todo el libro · fragmentos = un PDF por subcarpeta
+# · ambos = los dos (el OCR de cada subcarpeta se hace una sola vez)
 LIBROS_PY="${SCRIPT_DIR}/libros.py"
 FRAGMENTADOS=""
 # Entrega a la que pertenecen los libros de esta ejecución (--entrega 1-30); va en
@@ -955,10 +956,11 @@ usage() {
                         Default: CONGRESO DE LA REPÚBLICA - REPOSITORIO CÁMARA DE REPRESENTANTES
     --marca-diagonal <txt>  Marca diagonal opcional (de abajo-izquierda a arriba-derecha),
                         p. ej. "CÁMARA DE REPRESENTANTES". Default: sin marca diagonal.
-    --fragmentados <unico|fragmentos>
+    --fragmentados <unico|fragmentos|ambos>
                         Acepta libros que vienen en subcarpetas (LIBRO/<parte>/*.tif).
                         unico = un PDF con todo el libro (nombre del libro) ·
-                        fragmentos = un PDF por subcarpeta (nombre de la subcarpeta).
+                        fragmentos = un PDF por subcarpeta (nombre de la subcarpeta) ·
+                        ambos = los dos: el PDF del libro y uno por subcarpeta.
                         Sin esta opción, un libro con subcarpetas va a REVIEW.
                         Orden de las partes: por mes y año, o por número (ver libros.py).
     --entrega <1-30>    Entrega de estos libros; va en el registro OCR-ICR del día
@@ -1041,8 +1043,9 @@ parse_args() {
         log_error "--jobs requiere un número entero positivo (recibido: '$PARALLEL_JOBS')"
         exit 1
     fi
-    if [[ -n "$FRAGMENTADOS" && "$FRAGMENTADOS" != "unico" && "$FRAGMENTADOS" != "fragmentos" ]]; then
-        log_error "--fragmentados acepta: unico | fragmentos (recibido: '$FRAGMENTADOS')"
+    if [[ -n "$FRAGMENTADOS" && "$FRAGMENTADOS" != "unico" && "$FRAGMENTADOS" != "fragmentos" \
+          && "$FRAGMENTADOS" != "ambos" ]]; then
+        log_error "--fragmentados acepta: unico | fragmentos | ambos (recibido: '$FRAGMENTADOS')"
         exit 1
     fi
     if [[ -n "$OCR_JOBS" ]] && ! [[ "$OCR_JOBS" =~ ^[1-9][0-9]*$ ]]; then
@@ -1192,7 +1195,12 @@ main() {
         local -a _pdfs=() _carpetas=() _ordenes=()
         mapfile -t _pdfs < <(plan_pdfs "$book")
         local _u _c _o _n
+        # Cada carpeta de TIFF una sola vez: con «ambos» aparece en el PDF del libro
+        # y en el de su fragmento, pero su OCR se hace una vez y sirve para los dos
+        local -A _vista=()
         while IFS=$'\t' read -r _u _c _o _n; do
+            [[ -n "${_vista[$_c]:-}" ]] && continue
+            _vista[$_c]=1
             _carpetas+=("$_c"); _ordenes+=("$_o")
         done < "$plan_tsv"
         local fragmentado=false
@@ -1228,12 +1236,14 @@ main() {
         local ocr_out="$TEMP_DIR"
         [[ "$fragmentado" == true ]] && ocr_out="${TEMP_DIR}/${book}/ocr"
         local -a _ocr_pdfs=()
+        local -A _ocr_de=()            # carpeta de TIFF → PDF de su OCR
         local i
         for i in "${!_carpetas[@]}"; do
             _c="${_carpetas[$i]}"
             local _base; _base=$(basename "$_c")
             local _pdf_ocr="${ocr_out}/${_base}/${_base}_ocr.pdf"
             _ocr_pdfs+=("$_pdf_ocr")
+            _ocr_de[$_c]="$_pdf_ocr"
             local -a ocr_args=(-i "$_c" -o "$ocr_out" --orden "${_ordenes[$i]}")
             if [[ -n "$OCR_JOBS" ]]; then ocr_args+=(-j "$OCR_JOBS"); fi
             if [[ "$SKIP_OCR" == "true" ]]; then
@@ -1315,10 +1325,10 @@ print(f'{dpi_count} DPI≠300, {corrupt_count} corruptas → {files}{extra}')
             for _u in "${_pdfs[@]}"; do
                 local _dir; _dir=$(unidad_dir "$book" "$_u")
                 mkdir -p "$_dir"
-                local -a _partes=()
-                for i in "${!_carpetas[@]}"; do
-                    [[ "$(awk -F'\t' -v n=$((i + 1)) 'NR == n { print $1 }' "$plan_tsv")" == "$_u" ]] \
-                        && _partes+=("${_ocr_pdfs[$i]}")
+                local -a _partes=() _carpetas_u=()
+                mapfile -t _carpetas_u < <(plan_carpetas "$book" "$_u")
+                for _c in "${_carpetas_u[@]}"; do
+                    _partes+=("${_ocr_de[$_c]}")
                 done
                 # Páginas sin OCR de sus partes, con el nombre de la parte delante
                 for _o in "${_partes[@]}"; do
@@ -1334,7 +1344,10 @@ print(f'{dpi_count} DPI≠300, {corrupt_count} corruptas → {files}{extra}')
                 fi
                 rm -f "${_dir}/_paginas_sin_ocr.txt.tmp"
                 if [[ ${#_partes[@]} -eq 1 ]]; then
-                    mv "${_partes[0]}" "${_dir}/${_u}_ocr.pdf" || _armado_ok=false
+                    # Copia (enlace si se puede), no mover: con «ambos» la misma parte
+                    # sirve también para el PDF completo del libro
+                    ln -f "${_partes[0]}" "${_dir}/${_u}_ocr.pdf" 2>/dev/null \
+                        || cp "${_partes[0]}" "${_dir}/${_u}_ocr.pdf" || _armado_ok=false
                 elif ! pdfunite "${_partes[@]}" "${_dir}/${_u}_ocr.pdf" 2>>"${LOG_DIR}/pdfunite_errors.log"; then
                     _armado_ok=false
                 fi

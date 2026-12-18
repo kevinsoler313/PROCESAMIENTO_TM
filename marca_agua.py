@@ -17,10 +17,12 @@
 #
 #   marca.json (todas las claves son opcionales):
 #   {"logo":     {"posicion": "arriba-izquierda", "opacidad": 0.25, "tamano": 0.20},
-#    "texto":    {"posicion": "abajo-izquierda",  "opacidad": 0.20, "tamano": 12},
+#    "texto":    {"posicion": "abajo-izquierda",  "opacidad": 0.20, "tamano": 12, "subir": 0},
 #    "diagonal": {"posicion": "centro",           "opacidad": 0.12, "tamano": 0.80}}
 #   tamano: logo = fracción del ancho de página · texto = puntos (se reduce si
 #           no cabe) · diagonal = fracción de la diagonal de la página
+#   subir:  solo texto; centímetros que se mueve hacia arriba desde su posición
+#           (negativo = hacia abajo). Nunca se sale de la página.
 # =============================================================================
 
 import argparse
@@ -39,7 +41,7 @@ POSICIONES = [
 PREDETERMINADA = {
     "logo": {"posicion": "arriba-izquierda", "opacidad": 0.25, "tamano": 0.20},
     "texto": {"texto": "CONGRESO DE LA REPÚBLICA - REPOSITORIO CÁMARA DE REPRESENTANTES",
-              "posicion": "abajo-izquierda", "opacidad": 0.20, "tamano": 12},
+              "posicion": "abajo-izquierda", "opacidad": 0.20, "tamano": 12, "subir": 0},
     "diagonal": {"texto": "", "posicion": "centro", "opacidad": 0.12, "tamano": 0.80},
 }
 
@@ -111,6 +113,8 @@ def dibujar(c, pw, ph, cfg, logo):
         vert, horiz = _partes(t["posicion"])
         x = _x(horiz, pw, ancho, margin_x)
         y = _y(vert, ph, font_size, text_y, text_y)
+        # «subir»: ajuste fino en cm (positivo = más arriba), sin salirse de la página
+        y = _clamp(y + float(t.get("subir") or 0) * CM_TO_POINTS, 0, ph - font_size)
         c.saveState()
         c.setFillAlpha(t["opacidad"])
         c.setFont("Helvetica", font_size)

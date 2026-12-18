@@ -29,11 +29,13 @@
 #   Un hueco o un número repetido → REVIEW («posible página faltante»).
 #
 # USO:
-#   python3 libros.py plan <carpeta_libro> [--modo unico|fragmentos] --salida plan.tsv
+#   python3 libros.py plan <carpeta_libro> [--modo unico|fragmentos|ambos] --salida plan.tsv
 #     --modo vacío = no se aceptan libros fragmentados (van a REVIEW)
-#     Salida: una línea por carpeta de TIFF, en orden:
+#     Salida: una línea por cada carpeta de TIFF de cada PDF, en orden:
 #       nombre_pdf <TAB> carpeta <TAB> archivo_de_orden <TAB> n_tiff
-#     (en modo «unico» todas las carpetas comparten el nombre del PDF)
+#     unico: todas las carpetas con el nombre del libro · fragmentos: cada una con
+#     el suyo · ambos: primero el PDF del libro (todas) y luego uno por fragmento;
+#     una misma carpeta aparece entonces dos veces (su OCR se hace una sola vez)
 #     Código de salida 0 = plan listo · 2 = el libro va a REVIEW (motivo en stdout)
 #     Además deja _lista_tiff.tsv: TODAS las TIFF del libro (cualquier nivel) con
 #     su tamaño y fecha de modificación, tal como estaban al empezar el libro.
@@ -183,7 +185,8 @@ def revisar_numeracion(fragmentos):
 
 def plan(carpeta_libro, modo=""):
     """[(nombre_pdf, carpeta, [tiffs en orden])] en orden. ErrorLibro → REVIEW.
-    modo: '' = solo libros normales · 'unico' = un PDF con todo · 'fragmentos' = un PDF por fragmento."""
+    modo: '' = solo libros normales · 'unico' = un PDF con todo · 'fragmentos' = un PDF por fragmento
+    · 'ambos' = el PDF con todo y además uno por fragmento."""
     libro = Path(carpeta_libro)
     nombre_libro = sin_ok(libro.name)
     sueltas = tiffs(libro)
@@ -220,7 +223,16 @@ def plan(carpeta_libro, modo=""):
         fragmentos.append((n, lista))
     revisar_numeracion(fragmentos)
 
-    return [(nombre_libro if modo == "unico" else n, por_nombre[n], lista) for n, lista in fragmentos]
+    completo = [(nombre_libro, por_nombre[n], lista) for n, lista in fragmentos]
+    partes = [(n, por_nombre[n], lista) for n, lista in fragmentos]
+    if modo == "unico":
+        return completo
+    if modo == "ambos":
+        if nombre_libro in por_nombre:
+            raise ErrorLibro(f"Una subcarpeta se llama igual que el libro ({nombre_libro}): con «ambos» "
+                             "los dos PDF tendrían el mismo nombre")
+        return completo + partes
+    return partes
 
 
 def lista_tiff(carpeta_libro):
@@ -283,7 +295,7 @@ def main():
     p = argparse.ArgumentParser(description="Plan de un libro: qué PDF salen y con qué TIFF, en orden")
     p.add_argument("accion", choices=["plan", "revisar"])
     p.add_argument("carpeta")
-    p.add_argument("--modo", default="", choices=["", "unico", "fragmentos"])
+    p.add_argument("--modo", default="", choices=["", "unico", "fragmentos", "ambos"])
     p.add_argument("--salida", help="plan.tsv; los archivos de orden y la lista de TIFF van a su lado")
     p.add_argument("--lista", help="revisar: _lista_tiff.tsv que dejó el plan")
     a = p.parse_args()

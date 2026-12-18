@@ -1706,6 +1706,16 @@ class Ventana(QMainWindow):
                 senal.connect(self._marca_cambiada)
             self.marca_ctrl[elem] = {"pos": pos, "trans": trans, "tam": tam}
             cols.setColumnStretch(col, 1)
+
+        # Texto al pie: ajuste fino de altura con las flechas (abajo-centro suele
+        # quedar muy pegado al borde). Positivo = más arriba.
+        cols.addWidget(QLabel("Subir / bajar (mm)", objectName="sub"), 8, 1)
+        subir = QSpinBox(minimum=-50, maximum=200, singleStep=1, suffix=" mm")
+        subir.setToolTip("Mueve el texto hacia arriba (▲) o hacia abajo (▼) desde su posición.\n"
+                         "0 = posición de siempre. 10 mm = 1 cm más arriba. Nunca se sale de la página.")
+        subir.valueChanged.connect(self._marca_cambiada)
+        cols.addWidget(subir, 9, 1)
+        self.marca_ctrl["texto"]["subir"] = subir
         izq.addLayout(cols)
         h.addLayout(izq)
 
@@ -2243,6 +2253,8 @@ class Ventana(QMainWindow):
                 "opacidad": round(1 - c["trans"].value() / 100, 2),
                 "tamano": tam if elem == "texto" else round(tam / 100, 2),
             }
+            if "subir" in c:                       # mm en la interfaz, cm en marca_agua.py
+                cfg[elem]["subir"] = round(c["subir"].value() / 10, 1)
         return cfg
 
     def _poner_marca(self, cfg):
@@ -2253,6 +2265,8 @@ class Ventana(QMainWindow):
             c["pos"].setCurrentIndex(max(c["pos"].findData(v["posicion"]), 0))
             c["trans"].setValue(round((1 - v["opacidad"]) * 100))
             c["tam"].setValue(round(v["tamano"]) if elem == "texto" else round(v["tamano"] * 100))
+            if "subir" in c:
+                c["subir"].setValue(round(float(v.get("subir") or 0) * 10))
         self._aplicando = False
         self._marca_cambiada()
 
@@ -2370,24 +2384,25 @@ class Ventana(QMainWindow):
             "Sin marcar, esos libros no se pueden seleccionar.")
         frag.addWidget(self.fragmentados)
         frag.addSpacing(16)
-        self.frag_unico = QRadioButton("Un solo PDF por libro")
+        # Se pueden marcar las dos: sale el PDF del libro y además uno por fragmento
+        # (el OCR de cada parte se hace una sola vez). Al menos una queda marcada.
+        self.frag_unico = QCheckBox("PDF completo del libro")
         self.frag_unico.setToolTip("Todas las partes, en orden, en un PDF con el nombre del libro")
-        self.frag_partes = QRadioButton("Un PDF por cada fragmento")
+        self.frag_partes = QCheckBox("Un PDF por cada fragmento")
         self.frag_partes.setToolTip("Un PDF por subcarpeta, con el nombre de la subcarpeta tal cual "
                                     "(sin « OK»); cada uno cuenta como un libro en los registros")
-        self.grupo_frag = QButtonGroup(self)
-        self.grupo_frag.addButton(self.frag_unico)
-        self.grupo_frag.addButton(self.frag_partes)
         frag.addWidget(self.frag_unico)
         frag.addWidget(self.frag_partes)
         frag.addStretch()
         lay.addLayout(frag)
         self.fragmentados.setChecked(self.ajustes.value("fragmentados", "false") == "true")
-        (self.frag_partes if self.ajustes.value("frag_modo", "unico") == "fragmentos"
-         else self.frag_unico).setChecked(True)
+        modo = self.ajustes.value("frag_modo", "unico")
+        self.frag_unico.setChecked(modo in ("unico", "ambos"))
+        self.frag_partes.setChecked(modo in ("fragmentos", "ambos"))
         self._fragmentados_cambiado()
         self.fragmentados.toggled.connect(self._fragmentados_cambiado)
-        self.grupo_frag.buttonToggled.connect(lambda *_: self._fragmentados_cambiado())
+        for casilla in (self.frag_unico, self.frag_partes):
+            casilla.toggled.connect(lambda _=False, c=casilla: self._fragmentados_cambiado(c))
 
         abajo = QHBoxLayout()
         self.png = QCheckBox("Exportar también PNG de cada página")
@@ -2679,24 +2694,37 @@ class Ventana(QMainWindow):
         self.timer_preview.start()
 
     def _modo_fragmentados(self):
-        """'' (no se aceptan) · 'unico' · 'fragmentos' — lo que recibe main.sh."""
+        """'' (no se aceptan) · 'unico' · 'fragmentos' · 'ambos' — lo que recibe main.sh."""
         if not self.fragmentados.isChecked():
             return ""
-        return "fragmentos" if self.frag_partes.isChecked() else "unico"
+        completo, partes = self.frag_unico.isChecked(), self.frag_partes.isChecked()
+        if completo and partes:
+            return "ambos"
+        return "fragmentos" if partes else "unico"
 
-    def _fragmentados_cambiado(self, *_):
+    def _fragmentados_cambiado(self, casilla=None, *_):
+        # No pueden quedar las dos desmarcadas: la que se acaba de desmarcar vuelve
+        if isinstance(casilla, QCheckBox) and casilla in (self.frag_unico, self.frag_partes) \
+                and not self.frag_unico.isChecked() and not self.frag_partes.isChecked():
+            casilla.blockSignals(True)
+            casilla.setChecked(True)
+            casilla.blockSignals(False)
         activo = self.fragmentados.isChecked()
         self.frag_unico.setVisible(activo)
         self.frag_partes.setVisible(activo)
         self.ajustes.setValue("fragmentados", "true" if activo else "false")
-        self.ajustes.setValue("frag_modo", "fragmentos" if self.frag_partes.isChecked() else "unico")
+        if self.frag_unico.isChecked() or self.frag_partes.isChecked():
+            self.ajustes.setValue("frag_modo", {(True, True): "ambos", (False, True): "fragmentos"}.get(
+                (self.frag_unico.isChecked(), self.frag_partes.isChecked()), "unico"))
         if getattr(self, "libros", None):
             self._mostrar_libros(self.libros)
 
     def _pdfs_de(self, libro):
         """Nombres de los PDF que saldrán del libro con la opción actual."""
-        if libro.get("fragmentos") and self._modo_fragmentados() == "fragmentos" and not libro.get("frag_error"):
-            return [n for n, _ in libro["fragmentos"]]
+        modo = self._modo_fragmentados()
+        if libro.get("fragmentos") and not libro.get("frag_error") and modo in ("fragmentos", "ambos"):
+            partes = [n for n, _ in libro["fragmentos"]]
+            return [libro["libro"], *partes] if modo == "ambos" else partes
         return [libro["libro"]]
 
     def refrescar_libros(self):
@@ -2861,8 +2889,9 @@ class Ventana(QMainWindow):
         texto_frag = ""
         if n_frag:
             texto_frag = (f"{n_frag} libro(s) fragmentado(s): "
-                          + ("un PDF por cada fragmento" if self._modo_fragmentados() == "fragmentos"
-                             else "un solo PDF por libro") + ".\n\n")
+                          + {"fragmentos": "un PDF por cada fragmento",
+                             "ambos": "el PDF completo del libro y además uno por cada fragmento"}.get(
+                                 self._modo_fragmentados(), "un solo PDF por libro") + ".\n\n")
         r = QMessageBox.question(
             self, "Iniciar procesamiento",
             f"Se procesarán {len(seleccion)} libro(s), {paginas:,} páginas.\n\n".replace(",", ".")
